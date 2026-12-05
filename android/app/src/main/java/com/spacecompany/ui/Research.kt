@@ -104,29 +104,3 @@ private fun TechCard(t: TechUi, onResearch: () -> Unit, modifier: Modifier) {
         }
     }
 }
-
-/** Stage 2 lands here: rockets, the Moon and the rest of the Solar System. */
-@Composable
-fun LaunchScreen() {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .brackets(Hud.Signal, arm = 16.dp)
-                .padding(24.dp),
-        ) {
-            Livery(height = 28.dp, band = 4.dp)
-            Spacer(Modifier.height(18.dp))
-            Text("LAUNCH COMPLEX", style = MaterialTheme.typography.headlineSmall, color = Hud.Text)
-            Spacer(Modifier.height(4.dp))
-            StencilText("Status: under construction", color = Hud.Amber)
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "Space travel is researched. Rockets, rocket fuel, the Moon and the rest of the Solar System " +
-                    "arrive in the next update of the app. Your progress carries over.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Hud.TextDim,
-            )
-        }
-    }
-}

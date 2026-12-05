@@ -18,8 +18,8 @@ import java.io.File
 
 /**
  * Saves use the web game's own JSON layout (legacySave plus the tech block), so a save string
- * exported here imports into the web version and the other way round. Keys this stage doesn't
- * know about (later planets, achievements, statistics...) are carried along untouched.
+ * exported here imports into the web version and the other way round. Keys this version doesn't
+ * know about (wonders, interstellar, achievements, statistics...) are carried along untouched.
  */
 class Save(val game: Game, val lastFixedUpdate: Long?, val raw: JsonObject)
 
@@ -33,13 +33,19 @@ object SaveCodec {
         out["lastFixedUpdate"] = JsonPrimitive(now)
         out[Res.Energy.id] = JsonPrimitive(game.amount(Res.Energy))
         out[Res.Science.id] = JsonPrimitive(game.amount(Res.Science))
-        for (r in Res.earth) {
+        out[Res.RocketFuel.id] = JsonPrimitive(game.amount(Res.RocketFuel))
+        for (r in Res.stored) {
             out[r.id] = JsonPrimitive(game.amount(r))
             out[r.id + "Storage"] = JsonPrimitive(game.storage(r))
             out[r.id + "NextStorage"] = JsonPrimitive(game.nextStorage(r))
         }
         for ((id, n) in game.counts) out[id] = JsonPrimitive(n)
         out["charcoalToggled"] = JsonPrimitive(game.charcoalToggled)
+        out["rocket"] = JsonPrimitive(game.rocket)
+        out["rocketLaunched"] = JsonPrimitive(game.rocketLaunched)
+        out["rocketFuelToggled"] = JsonPrimitive(game.rocketFuelToggled)
+        out["explored"] = JsonArray(game.explored.map(::JsonPrimitive))
+        out["buttonsHidden"] = JsonArray(game.buttonsHidden.map(::JsonPrimitive))
         out["furnaceWoodInput"] = JsonPrimitive(game.woodInput("furnace"))
         out["globalEnergyLock"] = JsonPrimitive(game.energyLock)
         out["researchUnlocked"] = JsonPrimitive(game.researchUnlocked)
@@ -64,7 +70,7 @@ object SaveCodec {
                 put("unlocked", game.isTechUnlocked(t.id))
             }
         }
-        // Unlock flags for later-stage research revealed here (batteries, rocket fuel...).
+        // Unlock flags for later-stage research (plasma, Dyson rings...) kept as they were.
         for ((id, unlocked) in game.techUnlocked) {
             if (id in Content.tech) continue
             val old = techs[id] as? JsonObject
@@ -105,17 +111,23 @@ object SaveCodec {
 
         obj.num(Res.Energy.id)?.let { game.setAmount(Res.Energy, it) }
         obj.num(Res.Science.id)?.let { game.setAmount(Res.Science, it) }
-        for (r in Res.earth) {
-            obj.num(r.id)?.let { game.setAmount(r, it) }
-            val storage = obj.num(r.id + "Storage") ?: game.storage(r)
-            val next = obj.num(r.id + "NextStorage") ?: game.nextStorage(r)
-            game.setStorage(r, storage, next)
+        obj.num(Res.RocketFuel.id)?.let { game.setAmount(Res.RocketFuel, it) }
+        for (r in Res.stored) {
+            // Lunarite was once called spaceMetal; legacyLoad still reads the old keys first.
+            val old = if (r == Res.Lunarite) "spaceMetal" else null
+            fun read(suffix: String): Double? = obj.num(r.id + suffix) ?: old?.let { obj.num(it + suffix) }
+            read("")?.let { game.setAmount(r, it) }
+            game.setStorage(r, read("Storage") ?: game.storage(r), read("NextStorage") ?: game.nextStorage(r))
         }
         for (id in game.counts.keys.toList()) obj.num(id)?.let { game.counts[id] = it.toInt() }
-        listOf("battery", "batteryT2", "batteryT3", "batteryT4", "batteryT5").forEachIndexed { i, key ->
-            obj.num(key)?.let { game.batteries[i] = it.toInt() }
-        }
+        if (obj.num("lunariteDrill") == null) obj.num("spaceMetalDrill")?.let { game.counts["lunariteDrill"] = it.toInt() }
+        obj.num("batteryT5")?.let { game.batteryT5 = it.toInt() }
         obj.num("labT5")?.let { game.labT5 = it.toInt() }
+        obj.num("rocket")?.let { game.rocket = it.toInt() }
+        obj.bool("rocketLaunched")?.let { game.rocketLaunched = it }
+        obj.bool("rocketFuelToggled")?.let { game.rocketFuelToggled = it }
+        obj.list("explored")?.let { game.explored.clear(); game.explored += it }
+        obj.list("buttonsHidden")?.let { game.buttonsHidden.clear(); game.buttonsHidden += it }
         val played = ((obj["statistics"] as? JsonObject)?.get("entries") as? JsonObject)?.get("timePlayed") as? JsonObject
         played?.num("v")?.let { game.timePlayed = it }
         played?.num("va")?.let { game.timePlayedAll = it }

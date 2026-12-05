@@ -1,21 +1,25 @@
 # Space Company for Android
 
 A native Android version of Space Company, written in Kotlin with Jetpack Compose. It is a
-port in stages; this first release covers **Earth**: resources, energy, machines, storage,
-laboratories and research.
+port in stages. It covers **Earth** (resources, energy, machines, storage, laboratories and
+research) and the **Solar System**: rocket fuel, building and launching a rocket, exploring the
+Moon, Venus, Mars, the Asteroid Belt, Jupiter, Saturn and Pluto, the nine resources found there
+with their machines and storage, Methane and Fusion power, and batteries.
 
-| Start | Resources | Research | Power low |
-|---|---|---|---|
-| ![](docs/fresh.png) | ![](docs/resources.png) | ![](docs/research.png) | ![](docs/power-low.png) |
+| Start | Resources | Research | Space | Planets |
+|---|---|---|---|---|
+| ![](docs/fresh.png) | ![](docs/resources.png) | ![](docs/research.png) | ![](docs/space.png) | ![](docs/planets.png) |
 
 ## What's in it
 
 - **Same game.** `game/` ports the web game's engine (`refreshPerSec`, `gainResources`, the
-  purchase functions, storage upgrades and `Game.tech`) expression by expression. A bot plays
-  the web game in headless Chromium and records what it did (`scripts/parity.js`); the unit test
-  replays that on the Kotlin engine and checks 61 snapshots over 50 game-minutes match **bit for
-  bit**, including power shortages, toggles, scrapping machines and offline catch-up. CI re-records
-  the game from the current web code on every run.
+  purchase functions, storage upgrades, the rocket and `explore` from `solarSystem.js`, and
+  `Game.tech`) expression by expression. Bots play the web game in headless Chromium and record
+  what they did (`scripts/parity.js`): one plays the first hour on Earth, the other builds a rocket
+  and explores the Solar System over about 13 game-hours. The unit tests replay both on the Kotlin
+  engine and check every snapshot (142 in all) matches **bit for bit**, including power
+  shortages, fuel and methane starvation, toggles, scrapping machines and offline catch-up. CI
+  re-records both games from the current web code on every run.
 - **Offline progress, like the original.** When you reopen the app, one second's production is
   applied to the whole time away (the web game's `handleOfflineGains`); returning from the
   background catches up the way a background browser tab does. A banner says how long you were away.
@@ -32,8 +36,8 @@ laboratories and research.
 
 ### Coming in later stages
 
-The Solar System (rockets, Moon, planets), wonders, Sol Center, interstellar, the Stargaze rebirth
-and achievements. Researching *Space* opens a Launch tab that marks the spot.
+Wonders, the Sol Center, interstellar travel, the Stargaze rebirth and achievements. The Wonder
+Station, the Kuiper Belt and the Sol Center are on the map already, marked for a later update.
 
 ## Build
 
@@ -77,7 +81,7 @@ For local release builds, put the same values in an untracked `android/keystore.
 
 ```
 app/src/main/java/com/spacecompany/
-  game/Content.kt   resources, machines and research for the Earth stage
+  game/Content.kt   resources, machines, research and planets
   game/Game.kt      the simulation (pure Kotlin)
   game/Save.kt      web-compatible save format and atomic file storage
   game/LZString.kt  port of lz-string's base64 codec, for save strings

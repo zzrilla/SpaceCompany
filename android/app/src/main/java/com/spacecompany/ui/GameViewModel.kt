@@ -109,6 +109,10 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun research(id: String) = act { buyTech(id) }
     fun toggleCharcoal() = act { toggleCharcoal() }
     fun toggleGrid() = act { toggleEnergyLock() }
+    fun toggleRocketFuel() = act { toggleRocketFuel() }
+    fun buildRocket() = act { buildRocket() }
+    fun launchRocket() = act { launchRocket() }
+    fun explore(id: String) = act { explore(id) }
     fun dismissAway() { _away.value = null }
 
     fun exportSave(): String {

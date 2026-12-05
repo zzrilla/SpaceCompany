@@ -5,14 +5,18 @@ import com.spacecompany.game.Content
 import com.spacecompany.game.Game
 import com.spacecompany.game.Group
 import com.spacecompany.game.MachineDef
+import com.spacecompany.game.Region
 import com.spacecompany.game.Res
+import com.spacecompany.game.formatCost
 
 /** Immutable view of the game published to the UI after every update. */
 @Immutable
 data class GameUi(
     val resources: List<ResourceUi>,
     val energy: ResourceUi,
+    val batteries: List<MachineUi>,
     val science: ResourceUi,
+    val space: SpaceUi,
     val labs: List<MachineUi>,
     val techs: List<TechUi>,
     val completed: List<String>,
@@ -26,6 +30,36 @@ data class GameUi(
     val energyUse: Double,
     val canDestroy: Boolean,
     val timePlayed: Double,
+    /** Where the company has reached, for the header. */
+    val location: String,
+)
+
+/** The Solar System tab: fuel, the rocket and the places it can go. */
+@Immutable
+data class SpaceUi(
+    val fuel: ResourceUi,
+    val fuelOn: Boolean,
+    val rocket: RocketState,
+    val rocketCosts: List<CostUi>,
+    val canBuildRocket: Boolean,
+    val canLaunch: Boolean,
+    val planets: List<PlanetUi>,
+)
+
+enum class RocketState { NotBuilt, OnPad, Launched }
+
+@Immutable
+data class PlanetUi(
+    val id: String,
+    val name: String,
+    val desc: String,
+    val region: Region,
+    val fuel: Double,
+    val resources: List<Res>,
+    val visible: Boolean,
+    val explored: Boolean,
+    val canExplore: Boolean,
+    val laterStage: Boolean,
 )
 
 @Immutable
@@ -70,6 +104,8 @@ data class MachineUi(
     val count: Int,
     val tier: Int,
     val flows: List<FlowUi>,
+    /** Shown in place of flows for machines that don't produce anything (batteries). */
+    val note: String? = null,
     val costs: List<CostUi>,
     val affordable: Boolean,
     val canDestroy: Boolean,
@@ -110,6 +146,26 @@ fun Game.snapshot(timePlayed: Double): GameUi {
                     add(FlowUi(Res.Charcoal, output(def.id) * mult))
                     add(FlowUi(Res.Wood, -woodInput(def.id)))
                 }
+                "methaneStation" -> {
+                    add(FlowUi(Res.Energy, output(def.id)))
+                    add(FlowUi(Res.Methane, -6.0))
+                }
+                "fusionReactor" -> {
+                    add(FlowUi(Res.Energy, output(def.id)))
+                    add(FlowUi(Res.Hydrogen, -10.0))
+                    add(FlowUi(Res.Helium, -10.0))
+                }
+                "chemicalPlant", "oxidisation" -> {
+                    add(FlowUi(Res.RocketFuel, output(def.id) * mult))
+                    val input = if (def.id == "chemicalPlant") 20.0 else 100.0
+                    add(FlowUi(Res.Oil, -input))
+                    add(FlowUi(Res.Charcoal, -input))
+                }
+                "hydrazine" -> {
+                    add(FlowUi(Res.RocketFuel, output(def.id) * mult))
+                    add(FlowUi(Res.Methane, -520.0))
+                }
+                "battery", "batteryT2", "batteryT3", "batteryT4" -> {}
                 else -> {
                     val sci = def.group == Group.Science
                     add(FlowUi(def.produces!!, output(def.id) * if (sci) scienceMultiplier() else mult))
@@ -125,19 +181,16 @@ fun Game.snapshot(timePlayed: Double): GameUi {
             count = count(def.id),
             tier = def.tier,
             flows = flows,
+            note = if (def.group == Group.Battery) "+" + formatCost(batteryCapacity(def.id)) + " Energy storage" else null,
             costs = cost,
             affordable = cost.all { it.enough },
-            canDestroy = def.group != Group.Science && canDestroy(def.id),
+            canDestroy = def.group != Group.Science && def.group != Group.Battery && canDestroy(def.id),
         )
     }
 
     fun resource(r: Res, machines: List<MachineDef>): ResourceUi {
-        val upgrade = if (storageUnlocked && r in Res.earth) {
-            val (own, metal) = storageCost(r)
-            val list = buildList {
-                add(CostUi(r, own, amount(r) >= own))
-                if (metal > 0) add(CostUi(Res.Metal, metal, amount(Res.Metal) >= metal))
-            }
+        val upgrade = if (storageUnlocked && r in Res.stored) {
+            val list = costs(storageCost(r))
             StorageUi(nextStorage(r), list, list.all { it.enough })
         } else {
             null
@@ -173,10 +226,46 @@ fun Game.snapshot(timePlayed: Double): GameUi {
         )
     }
 
+    val rocketState = when {
+        rocketLaunched -> RocketState.Launched
+        rocket >= 1 -> RocketState.OnPad
+        else -> RocketState.NotBuilt
+    }
+    val space = SpaceUi(
+        fuel = resource(Res.RocketFuel, Content.machines.filter { it.group == Group.Fuel }),
+        fuelOn = rocketFuelToggled,
+        rocket = rocketState,
+        rocketCosts = costs(Content.rocketCost),
+        canBuildRocket = canBuildRocket(),
+        canLaunch = canLaunch(),
+        planets = Content.planets.map { p ->
+            PlanetUi(
+                id = p.id,
+                name = p.name,
+                desc = p.desc,
+                region = p.region,
+                fuel = p.fuel,
+                resources = p.resources,
+                visible = planetVisible(p),
+                explored = isExplored(p),
+                canExplore = !p.laterStage && canExplore(p),
+                laterStage = p.laterStage,
+            )
+        },
+    )
+    val location = when {
+        Content.planets.any { it.region == Region.Outer && !it.laterStage && isExplored(it) } -> "Outer Sol"
+        Content.planets.any { isExplored(it) } -> "Inner Sol"
+        rocketLaunched -> "Orbit"
+        else -> "Earth"
+    }
+
     return GameUi(
-        resources = Res.earth.map { resource(it, byResource[it].orEmpty()) },
+        resources = Res.stored.map { resource(it, byResource[it].orEmpty()) },
         energy = resource(Res.Energy, Content.machines.filter { it.group == Group.Energy }),
+        batteries = Content.machines.filter { it.group == Group.Battery && machineVisible(it) }.map(::machine),
         science = resource(Res.Science, emptyList()),
+        space = space,
         labs = Content.machines.filter { it.group == Group.Science && machineVisible(it) }.map(::machine),
         techs = techs,
         completed = Content.techs.filter { !it.repeatable && researched(it.id) }.map { it.name },
@@ -190,5 +279,6 @@ fun Game.snapshot(timePlayed: Double): GameUi {
         energyUse = energyUse(),
         canDestroy = researched("unlockDestruction"),
         timePlayed = timePlayed,
+        location = location,
     )
 }

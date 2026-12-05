@@ -42,7 +42,17 @@ object Hud {
         Res.Gem -> Color(0xFF59D2C4)
         Res.Charcoal -> Color(0xFFB29A8C)
         Res.Wood -> Color(0xFF93C47D)
+        Res.Silicon -> Color(0xFFD9C9A3)
+        Res.Lunarite -> Color(0xFF9DB3D9)
+        Res.Methane -> Color(0xFF86CFA0)
+        Res.Titanium -> Color(0xFFB8A7D9)
+        Res.Gold -> Color(0xFFE5BE55)
+        Res.Silver -> Color(0xFFD3D9E2)
+        Res.Hydrogen -> Color(0xFF63BFE6)
+        Res.Helium -> Color(0xFFEE93B3)
+        Res.Ice -> Color(0xFFCDEEF6)
         Res.Science -> Blue
+        Res.RocketFuel -> Color(0xFFFF8B54)
     }
 }
 

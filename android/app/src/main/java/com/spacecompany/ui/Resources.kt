@@ -40,22 +40,31 @@ import com.spacecompany.game.formatDuration
 
 @Composable
 fun ResourcesScreen(ui: GameUi, vm: GameViewModel) {
-    val modules = buildList {
-        if (ui.energyUnlocked) add(ui.energy)
-        addAll(ui.resources.filter { it.visible })
-    }
+    val visible = ui.resources.filter { it.visible }
+    // Region headings only once there is more than Earth to show.
+    val offWorld = visible.any { it.res in Res.inner || it.res in Res.outer }
+    val regions = listOf(
+        "Earth" to Res.earth,
+        "Inner Solar System" to Res.inner,
+        "Outer Solar System" to Res.outer,
+    )
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(modules, key = { it.res.id }) { r ->
-            ResourceModule(
-                r = r,
-                ui = ui,
-                vm = vm,
-                modifier = Modifier.animateItem(),
-            )
+        if (ui.energyUnlocked) {
+            item(key = ui.energy.res.id) { ResourceModule(ui.energy, ui, vm, Modifier.animateItem()) }
+        }
+        for ((title, members) in regions) {
+            val list = visible.filter { it.res in members }
+            if (list.isEmpty()) continue
+            if (offWorld) {
+                item(key = "region:$title") {
+                    SectionRule(title, Modifier.animateItem().padding(top = 8.dp), trailing = "${list.size}", color = Hud.TextFaint)
+                }
+            }
+            items(list, key = { it.res.id }) { r -> ResourceModule(r, ui, vm, Modifier.animateItem()) }
         }
         item(key = "next") { NextHint(ui) }
     }
@@ -124,23 +133,30 @@ private fun ResourceModule(r: ResourceUi, ui: GameUi, vm: GameViewModel, modifie
                         else -> {}
                     }
                     r.storageUpgrade?.let { StorageRow(r, it, color) { vm.upgradeStorage(r.res) } }
-                    if (r.machines.isNotEmpty()) {
-                        SectionRule(if (isEnergy) "Generators" else "Machines", trailing = "${r.machines.sumOf { it.count }} units")
-                        r.machines.forEachIndexed { i, m ->
-                            if (i > 0) Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(Hud.Line))
-                            MachineRow(m, color, onBuy = { vm.buy(m.id) }, onDestroy = { vm.destroy(m.id) })
-                        }
-                    }
+                    MachineList(if (isEnergy) "Generators" else "Machines", r.machines, color, vm)
+                    if (isEnergy) MachineList("Storage cells", ui.batteries, color, vm)
                 }
             }
         }
     }
 }
 
+@Composable
+fun MachineList(title: String, machines: List<MachineUi>, color: Color, vm: GameViewModel) {
+    if (machines.isEmpty()) return
+    SectionRule(title, trailing = "${machines.sumOf { it.count }} units")
+    machines.forEachIndexed { i, m ->
+        if (i > 0) Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(Hud.Line))
+        MachineRow(m, color, onBuy = { vm.buy(m.id) }, onDestroy = { vm.destroy(m.id) })
+    }
+}
+
 private fun gainVerb(r: Res) = when (r) {
-    Res.Metal, Res.Gem -> "Mine"
+    Res.Metal, Res.Gem, Res.Lunarite, Res.Titanium, Res.Gold, Res.Silver, Res.Ice -> "Mine"
     Res.Wood -> "Cut"
     Res.Oil -> "Pump"
+    Res.Methane, Res.Hydrogen, Res.Helium -> "Collect"
+    Res.Silicon -> "Smelt"
     else -> "Gain"
 }
 
@@ -209,7 +225,11 @@ fun MachineRow(m: MachineUi, color: Color, onBuy: () -> Unit, onDestroy: () -> U
                 }
             }
             Spacer(Modifier.height(3.dp))
-            Text(flowText(m.flows), style = Readout.copy(fontSize = 11.sp))
+            if (m.note != null) {
+                Text(m.note, style = Readout.copy(fontSize = 11.sp), color = Hud.TextDim)
+            } else {
+                Text(flowText(m.flows), style = Readout.copy(fontSize = 11.sp))
+            }
             Spacer(Modifier.height(2.dp))
             Text(costText(m.costs), style = Readout.copy(fontSize = 11.sp))
             AnimatedVisibility(info) {
@@ -242,6 +262,10 @@ private fun NextHint(ui: GameUi) {
         !ui.researchUnlocked -> "Build a Miner to set up your research division."
         ui.completed.isEmpty() -> "Labs produce Science. Spend it in Research to unlock storage and energy."
         !ui.energyUnlocked -> "Research Basic Energy Production to start a power grid."
+        ui.techs.any { it.id == "unlockSolarSystem" } && !ui.spaceUnlocked ->
+            "Research Space to open the Solar System and start a space programme."
+        ui.spaceUnlocked && ui.space.rocket != RocketState.Launched ->
+            "Build Chemical Plants and a rocket in the Solar System tab, then launch it."
         else -> null
     } ?: return
     Row(

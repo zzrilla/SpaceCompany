@@ -42,7 +42,7 @@ fun MissionHeader(ui: GameUi, away: Double?, onDismissAway: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("SPACE COMPANY", style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 3.sp), color = Hud.Text)
-                StencilText("Earth · MET ${missionClock(ui.timePlayed)}", color = Hud.TextFaint)
+                StencilText("${ui.location} · MET ${missionClock(ui.timePlayed)}", color = Hud.TextFaint)
             }
             if (ui.energyUnlocked) GridStatus(ui)
         }

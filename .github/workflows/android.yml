@@ -47,7 +47,7 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
-      # Replays a bot game recorded from the current web version (scripts/parity.js) on the
+      # Replays the bot games recorded from the current web version (scripts/parity.js) on the
       # Kotlin port; fails if any snapshot differs.
       - name: Parity with the web version
         run: |

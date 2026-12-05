@@ -13,23 +13,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Replays the bot game recorded from the original web version by scripts/parity.js and checks
- * every snapshot matches to the bit: amounts, rates, storage, machine counts and research.
+ * Replays the bot games recorded from the original web version by scripts/parity.js and checks
+ * every snapshot matches to the bit: amounts, rates, storage, machine counts, research and the
+ * state of the space programme.
  */
 class ParityTest {
     private val fixture: JsonObject = Json.parseToJsonElement(
         javaClass.classLoader!!.getResource("parity.json")!!.readText(),
     ).jsonObject
 
+    private val delta = fixture["delta"]!!.jsonPrimitive.double
+    private fun run(name: String) = fixture["runs"]!!.jsonObject[name]!!.jsonObject
+
     @Test
-    fun replayMatchesWebGame() {
+    fun earthGameMatchesWebGame() = replay(run("earth"))
+
+    @Test
+    fun spaceGameMatchesWebGame() = replay(run("space"))
+
+    private fun replay(run: JsonObject) {
         val game = Game()
-        val delta = fixture["delta"]!!.jsonPrimitive.double
-        val ticks = fixture["ticks"]!!.jsonPrimitive.int
-        val actions = fixture["actions"]!!.jsonArray.map {
+        val ticks = run["ticks"]!!.jsonPrimitive.int
+        val actions = run["actions"]!!.jsonArray.map {
             it.jsonArray[0].jsonPrimitive.int to it.jsonArray[1].jsonPrimitive.content
         }
-        val snapshots = fixture["snapshots"]!!.jsonArray.map { it.jsonObject }.associateBy { it["tick"]!!.jsonPrimitive.int }
+        val snapshots = run["snapshots"]!!.jsonArray.map { it.jsonObject }.associateBy { it["tick"]!!.jsonPrimitive.int }
 
         var next = 0
         var checked = 0
@@ -53,16 +61,20 @@ class ParityTest {
 
     @Test
     fun importsWebExport() {
-        val save = SaveCodec.import(fixture["save"]!!.jsonPrimitive.content)!!
+        val space = run("space")
+        val save = SaveCodec.import(space["save"]!!.jsonPrimitive.content)!!
         val game = save.game
-        val s = fixture["snapshots"]!!.jsonArray.last().jsonObject
+        val s = space["snapshots"]!!.jsonArray.last().jsonObject
         for (r in Res.entries) assertEquals(r.id, s[r.id]!!.jsonPrimitive.double, game.amount(r), 0.0)
-        for (r in Res.earth) assertEquals(r.id, s[r.id + "Storage"]!!.jsonPrimitive.double, game.storage(r), 0.0)
+        for (r in Res.stored) assertEquals(r.id, s[r.id + "Storage"]!!.jsonPrimitive.double, game.storage(r), 0.0)
         for (m in Content.machines) assertEquals(m.id, s[m.id]!!.jsonPrimitive.int, game.count(m.id))
         val techs = s.keys.filter { it.startsWith("tech.") }.associate { it.removePrefix("tech.") to s[it]!!.jsonPrimitive.int }
         assertEquals(techs, game.techLevel.filterValues { it > 0 })
         assertTrue(game.researchUnlocked)
         assertTrue("oilNav" in game.resourcesUnlocked)
+        assertEquals(s["explored"]!!.jsonPrimitive.content, game.explored.joinToString(","))
+        assertEquals(s["resourcesUnlocked"]!!.jsonPrimitive.content, game.resourcesUnlocked.joinToString(","))
+        assertTrue(game.rocketLaunched)
 
         // Exporting again keeps everything the web game saved, including keys this stage ignores.
         val again = SaveCodec.import(SaveCodec.export(SaveCodec.encode(game, save.raw, 1L)))!!
@@ -71,6 +83,9 @@ class ParityTest {
         for (r in Res.entries) assertEquals(game.amount(r), again.game.amount(r), 0.0)
         assertEquals(game.techLevel, again.game.techLevel)
         assertEquals(game.techUnlocked, again.game.techUnlocked)
+        assertEquals(game.counts, again.game.counts)
+        assertEquals(game.explored, again.game.explored)
+        assertEquals(game.buttonsHidden, again.game.buttonsHidden)
     }
 
     @Test
@@ -99,6 +114,17 @@ class ParityTest {
             "tech" -> game.buyTech(arg)
             "destroy" -> game.destroyMachine(arg)
             "toggleCharcoal" -> game.toggleCharcoal()
+            "toggleRocketFuel" -> game.toggleRocketFuel()
+            "rocket" -> game.buildRocket()
+            "launch" -> game.launchRocket()
+            "explore" -> game.explore(arg)
+            "grant" -> {
+                for (r in Res.stored) {
+                    game.setStorage(r, 10000000.0, 20000000.0)
+                    game.setAmount(r, 10000000.0)
+                }
+                game.setAmount(Res.Science, game.amount(Res.Science) + 5000000)
+            }
             "toggleEnergy" -> game.toggleEnergyLock()
             "step" -> game.tick(arg.toDouble())
             "offline" -> game.offlineGains(arg.toDouble())
@@ -107,8 +133,9 @@ class ParityTest {
     }
 
     private fun state(game: Game): List<Any> =
-        Res.entries.map { game.amount(it) } + Res.earth.map { game.storage(it) } +
-            game.counts.values + game.techLevel.values + game.charcoalToggled + game.energyLock
+        Res.entries.map { game.amount(it) } + Res.stored.map { game.storage(it) } +
+            game.counts.values + game.techLevel.values + game.charcoalToggled + game.energyLock +
+            game.rocket + game.rocketLaunched + game.rocketFuelToggled + game.explored.size
 
     private fun check(game: Game, s: JsonObject) {
         val tick = s["tick"]!!.jsonPrimitive.int
@@ -120,10 +147,18 @@ class ParityTest {
             eq(r.id, game.amount(r))
             eq(r.id + "ps", game.perSecond(r))
         }
-        for (r in Res.earth) eq(r.id + "Storage", game.storage(r))
+        for (r in Res.stored) eq(r.id + "Storage", game.storage(r))
         for (m in Content.machines) eq(m.id, game.count(m.id).toDouble())
         val techs = s.keys.filter { it.startsWith("tech.") }.associate { it.removePrefix("tech.") to s[it]!!.jsonPrimitive.int }
         assertEquals("tick $tick: research", techs, game.techLevel.filterValues { it > 0 })
         assertEquals("tick $tick: energyLow", s["energyLow"]!!.jsonPrimitive.boolean, game.energyLow)
+        assertEquals("tick $tick: rocket", s["rocket"]!!.jsonPrimitive.int, game.rocket)
+        assertEquals("tick $tick: rocketLaunched", s["rocketLaunched"]!!.jsonPrimitive.boolean, game.rocketLaunched)
+        assertEquals("tick $tick: explored", s["explored"]!!.jsonPrimitive.content, game.explored.joinToString(","))
+        assertEquals(
+            "tick $tick: resourcesUnlocked",
+            s["resourcesUnlocked"]!!.jsonPrimitive.content,
+            game.resourcesUnlocked.joinToString(","),
+        )
     }
 }

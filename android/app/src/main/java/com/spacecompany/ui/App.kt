@@ -26,7 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-enum class Tab(val label: String) { Resources("Resources"), Research("Research"), Launch("Launch"), System("System") }
+enum class Tab(val label: String) { Resources("Resources"), Research("Research"), Space("Space"), System("System") }
 
 @Composable
 fun SpaceCompanyApp(vm: GameViewModel) {
@@ -38,7 +38,7 @@ fun SpaceCompanyApp(vm: GameViewModel) {
     val tabs = buildList {
         add(Tab.Resources)
         if (ui.researchUnlocked) add(Tab.Research)
-        if (ui.spaceUnlocked) add(Tab.Launch)
+        if (ui.spaceUnlocked) add(Tab.Space)
         add(Tab.System)
     }
     // A hard reset or import can take a tab away.
@@ -52,7 +52,7 @@ fun SpaceCompanyApp(vm: GameViewModel) {
                 when (t) {
                     Tab.Resources -> ResourcesScreen(ui, vm)
                     Tab.Research -> ResearchScreen(ui, vm)
-                    Tab.Launch -> LaunchScreen()
+                    Tab.Space -> SolarSystemScreen(ui, vm)
                     Tab.System -> SettingsScreen(keepScreenOn, vm)
                 }
             }

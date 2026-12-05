@@ -7,9 +7,9 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * The stage 1 (Earth) simulation, a port of the web game's legacy engine: refreshPerSec and
- * gainResources in core.js / resources.js, the get* purchase functions, storage upgrades and
- * Game.tech. Call [tick] with the seconds elapsed, as the web game's fixedUpdate does.
+ * The simulation of Earth and the Solar System, a port of the web game's legacy engine:
+ * refreshPerSec and gainResources in core.js / resources.js, the get* purchase functions,
+ * storage upgrades, the rocket and exploration in solarSystem.js, and Game.tech. Call [tick] with the seconds elapsed, as the web game's fixedUpdate does.
  *
  * Arithmetic follows the original expression by expression so that results match it to the bit;
  * see the parity test.
@@ -24,10 +24,18 @@ class Game {
     val techLevel: MutableMap<String, Int> = mutableMapOf()
     val techUnlocked: MutableMap<String, Boolean> = mutableMapOf()
 
-    /** Battery counts from an imported web save; batteries are built in a later stage. */
-    val batteries = IntArray(5)
-    /** Count of a later-stage machine read from the save; it only needs labT5 so far. */
+    /** Counts of later-stage machines read from the save; these two already count here. */
+    var batteryT5 = 0
     var labT5 = 0
+
+    /** The rocket: 1 once built, back to 0 once launched (it is reused with fuel alone). */
+    var rocket = 0
+    var rocketLaunched = false
+    var rocketFuelToggled = true
+    /** Places explored, as the web save lists them ("moon", "asteroidBelt"...). */
+    val explored: MutableList<String> = mutableListOf()
+    /** The web save's list of hidden buttons ("exploreMoon"...); kept so saves round-trip. */
+    val buttonsHidden: MutableList<String> = mutableListOf()
 
     /** Seconds played, kept in the web save's statistics (since the last rebirth, and all time). */
     var timePlayed = 0.0
@@ -59,7 +67,7 @@ class Game {
     /** Storage cap; -1 for unlimited, as in the web game. */
     fun storage(r: Res): Double = when (r) {
         Res.Energy -> maxEnergy()
-        Res.Science -> -1.0
+        Res.Science, Res.RocketFuel -> -1.0
         else -> storages[r.ordinal]
     }
 
@@ -72,9 +80,17 @@ class Game {
     }
 
     fun maxEnergy(): Double =
-        (Content.ENERGY_BASE_STORAGE + (50000 * batteries[0]) + (500000 * batteries[1]) + (5000000 * batteries[2]) +
-            (50000000.0 * batteries[3]) + (500000000.0 * batteries[4])) *
+        (Content.ENERGY_BASE_STORAGE + (50000.0 * count("battery")) + (500000.0 * count("batteryT2")) +
+            (5000000.0 * count("batteryT3")) + (50000000.0 * count("batteryT4")) + (500000000.0 * batteryT5)) *
             ((level("batteryEfficiencyResearch") / 100.0) + 1)
+
+    /** Energy storage one battery of this tier adds, after Battery Efficiency. */
+    fun batteryCapacity(id: String): Double = when (id) {
+        "battery" -> 50000.0
+        "batteryT2" -> 500000.0
+        "batteryT3" -> 5000000.0
+        else -> 50000000.0
+    } * ((level("batteryEfficiencyResearch") / 100.0) + 1)
 
     // Values the web game keeps in globals and changes from tech effects.
     private fun charcoalEngineOutput() = if (researched("upgradeEngineTech")) 4.0 else 2.0
@@ -90,6 +106,20 @@ class Game {
         "advancedDrill" -> 4 * resourceTech()
         "furnace" -> 4 * resourceTech()
         "laserCutter" -> 6 * resourceTech()
+        "methaneStation" -> 23.0
+        "fusionReactor" -> 273.0
+        "scorcher" -> 9.0
+        "moonDrill" -> 10.0
+        "suctionExcavator" -> 8.0
+        "lunariteDrill" -> 9.0
+        "destroyer" -> 8.0
+        "spaceLaser" -> 13.0
+        "magnet" -> 5.0
+        "tanker" -> 11.0
+        "iceDrill" -> 9.0
+        "chemicalPlant" -> 0.2
+        "oxidisation" -> 1.5
+        "hydrazine" -> 20.0
         "lab" -> 0.1
         "labT2" -> 1.0
         "labT3" -> 10.0
@@ -126,24 +156,46 @@ class Game {
 
     private fun afterTick(r: Res, delta: Double) = amount(r) + perSecond(r) * delta
 
+    private fun c(id: String) = count(id).toDouble()
+
     fun energyOutput(delta: Double): Double {
         if (energyLock) return 0.0
-        val engines = count("charcoalEngine").toDouble()
-        var output = 0.0 + 0.0 + 0.0 + (count("solarPanel") * solarPanelOutput())
+        val engines = c("charcoalEngine")
+        var output = 0.0 + 0.0 + 0.0 + (c("solarPanel") * solarPanelOutput())
         if (afterTick(Res.Charcoal, delta) >= engines * 1 * delta) {
             output += engines * charcoalEngineOutput()
+        }
+        val stations = c("methaneStation")
+        if (afterTick(Res.Methane, delta) >= stations * 6 * delta) {
+            output += stations * 23
+        }
+        val reactors = c("fusionReactor")
+        if (afterTick(Res.Hydrogen, delta) >= reactors * 10 * delta &&
+            afterTick(Res.Helium, delta) >= reactors * 10 * delta
+        ) {
+            output += reactors * 273
         }
         return output * 1.0
     }
 
+    /** Energy machines use per second; every machine counts, running or not. */
     fun energyUse(): Double {
         if (energyLock) return 0.0
         var use = 0.0
-        use += count("pumpjack") * 4.0
-        use += count("heavyDrill") * 2.0
-        use += count("advancedDrill") * 2.0
-        if (charcoalToggled) use += count("furnace") * 3.0
-        use += count("laserCutter") * 4.0
+        use += c("pumpjack") * 4
+        use += c("heavyDrill") * 2
+        use += c("advancedDrill") * 2
+        if (charcoalToggled) use += c("furnace") * 3
+        use += c("laserCutter") * 4
+        use += c("scorcher") * 18
+        use += c("moonDrill") * 20
+        use += c("suctionExcavator") * 16
+        use += c("lunariteDrill") * 13
+        use += c("destroyer") * 19
+        use += c("spaceLaser") * 24
+        use += c("magnet") * 63
+        use += c("tanker") * 72
+        use += c("iceDrill") * 83
         return use * energyUseMultiplier()
     }
 
@@ -157,31 +209,74 @@ class Game {
         energyLow = deltaEnergyDiff < 0 && (energy <= 0 || energy < deltaEnergyDiff)
 
         val mult = resourceMultiplier()
-        ps[Res.Oil.ordinal] = count("pump") * 1.0 * mult
-        ps[Res.Metal.ordinal] = count("miner") * 1.0 * mult
-        ps[Res.Gem.ordinal] = count("gemMiner") * 1.0 * mult
+        fun set(r: Res, machine: String) { ps[r.ordinal] = c(machine) * 1 * mult }
+        set(Res.Oil, "pump")
+        set(Res.Metal, "miner")
+        set(Res.Gem, "gemMiner")
         ps[Res.Charcoal.ordinal] = 0.0
-        ps[Res.Wood.ordinal] = count("woodcutter") * 1.0 * mult
+        set(Res.Wood, "woodcutter")
+        set(Res.Lunarite, "moonWorker")
+        set(Res.Methane, "vacuum")
+        set(Res.Titanium, "explorer")
+        set(Res.Gold, "droid")
+        set(Res.Silver, "scout")
+        set(Res.Silicon, "blowtorch")
+        set(Res.Hydrogen, "collector")
+        set(Res.Helium, "drone")
+        set(Res.Ice, "icePick")
+        ps[Res.RocketFuel.ordinal] = 0.0
 
-        ps[Res.Science.ordinal] = ((count("lab") * 0.1) + (count("labT2") * 1.0) + (count("labT3") * 10.0) +
-            (count("labT4") * 100.0) + labT5 * 1000.0) * scienceMultiplier()
+        ps[Res.Science.ordinal] = ((c("lab") * 0.1) + (c("labT2") * 1.0) + (c("labT3") * 10.0) +
+            (c("labT4") * 100.0) + labT5 * 1000.0) * scienceMultiplier()
 
         val powered = !energyLow && !energyLock
         if (powered) {
-            ps[Res.Oil.ordinal] += (count("pumpjack") * output("pumpjack")) * mult
-            ps[Res.Metal.ordinal] += (count("heavyDrill") * output("heavyDrill")) * mult
-            ps[Res.Gem.ordinal] += (count("advancedDrill") * output("advancedDrill")) * mult
-            ps[Res.Wood.ordinal] += (count("laserCutter") * output("laserCutter")) * mult
-            ps[Res.Charcoal.ordinal] -= count("charcoalEngine") * 1.0
+            fun add(r: Res, machine: String) { ps[r.ordinal] += (c(machine) * output(machine)) * mult }
+            add(Res.Oil, "pumpjack")
+            add(Res.Metal, "heavyDrill")
+            add(Res.Gem, "advancedDrill")
+            add(Res.Wood, "laserCutter")
+            add(Res.Lunarite, "moonDrill")
+            add(Res.Methane, "suctionExcavator")
+            add(Res.Titanium, "lunariteDrill")
+            add(Res.Gold, "destroyer")
+            add(Res.Silver, "spaceLaser")
+            add(Res.Silicon, "scorcher")
+            add(Res.Hydrogen, "magnet")
+            add(Res.Helium, "tanker")
+            add(Res.Ice, "iceDrill")
+
+            ps[Res.Charcoal.ordinal] -= c("charcoalEngine") * 1
+            ps[Res.Methane.ordinal] -= c("methaneStation") * 6
+            ps[Res.Hydrogen.ordinal] -= c("fusionReactor") * 10
+            ps[Res.Helium.ordinal] -= c("fusionReactor") * 10
         }
 
         if (charcoalToggled) {
-            var woodCost = count("woodburner") * 2.0
-            if (powered) woodCost += count("furnace") * woodInput("furnace")
+            var woodCost = c("woodburner") * 2
+            if (powered) woodCost += c("furnace") * woodInput("furnace")
             if (amount(Res.Wood) + perSecond(Res.Wood) >= woodCost) {
                 ps[Res.Wood.ordinal] -= woodCost
-                ps[Res.Charcoal.ordinal] += count("woodburner") * mult
-                if (powered) ps[Res.Charcoal.ordinal] += (count("furnace") * output("furnace")) * mult
+                ps[Res.Charcoal.ordinal] += c("woodburner") * mult
+                if (powered) ps[Res.Charcoal.ordinal] += (c("furnace") * output("furnace")) * mult
+            }
+        }
+
+        // Fuel machines run whether or not there is power, as long as their inputs last.
+        if (rocketFuelToggled) {
+            val oilCost = (c("chemicalPlant") * 20) + (c("oxidisation") * 100)
+            val charcoalCost = (c("chemicalPlant") * 20) + (c("oxidisation") * 100)
+            if (amount(Res.Oil) + perSecond(Res.Oil) >= oilCost &&
+                amount(Res.Charcoal) + perSecond(Res.Charcoal) >= charcoalCost
+            ) {
+                ps[Res.Oil.ordinal] -= oilCost
+                ps[Res.Charcoal.ordinal] -= charcoalCost
+                ps[Res.RocketFuel.ordinal] += ((c("chemicalPlant") * 0.2 * 1) + (c("oxidisation") * 1.5)) * mult
+            }
+            val methaneCost = c("hydrazine") * 520
+            if (amount(Res.Methane) + perSecond(Res.Methane) >= methaneCost) {
+                ps[Res.Methane.ordinal] -= methaneCost
+                ps[Res.RocketFuel.ordinal] += (c("hydrazine") * 20) * mult
             }
         }
     }
@@ -229,8 +324,8 @@ class Game {
         val def = Content.machine.getValue(id)
         val costs = machineCost(def)
         if (!canAfford(costs)) return
-        if (def.group == Group.Science) {
-            // getLab* subtract directly instead of through takeResource; the result is the same.
+        if (def.directCost) {
+            // getLab* and the fuel machines subtract directly instead of through takeResource.
             for ((r, c) in costs) amounts[r.ordinal] -= c
         } else {
             for ((r, c) in costs) takeResource(r, c)
@@ -248,18 +343,17 @@ class Game {
         if (count(id) > 0) counts[id] = count(id) - 1
     }
 
-    /** Resource and Metal cost of the next storage upgrade (Metal is 0 where not needed). */
-    fun storageCost(r: Res): Pair<Double, Double> {
+    /** What the next storage upgrade costs: the resource itself, plus Metal or Lunarite for most. */
+    fun storageCost(r: Res): List<Pair<Res, Double>> {
         val s = storage(r)
-        val metal = if (r in Content.storageNeedsMetal) s / 2.5 * 1 else 0.0
-        return s * 1 to metal
+        val extra = Content.storageExtra(r)
+        return listOfNotNull(r to s * 1, extra?.let { it to Content.storageExtraCost(r, s) })
     }
 
     fun upgradeStorage(r: Res) {
-        val (own, metal) = storageCost(r)
-        if (amount(r) < own || (r in Content.storageNeedsMetal && amount(Res.Metal) < metal)) return
-        takeResource(r, own)
-        if (r in Content.storageNeedsMetal) takeResource(Res.Metal, metal)
+        val costs = storageCost(r)
+        if (!canAfford(costs)) return
+        for ((res, cost) in costs) takeResource(res, cost)
         storages[r.ordinal] = nextStorages[r.ordinal]
         nextStorages[r.ordinal] *= 2
     }
@@ -294,6 +388,58 @@ class Game {
 
     fun toggleCharcoal() { charcoalToggled = !charcoalToggled }
 
+    fun toggleRocketFuel() { rocketFuelToggled = !rocketFuelToggled }
+
+    // ----------------------------------------------------------- solar system
+
+    fun canBuildRocket() = rocket == 0 && !rocketLaunched && canAfford(Content.rocketCost)
+
+    /** getRocket: paid by direct subtraction. The page hides the button once a rocket is built. */
+    fun buildRocket() {
+        if (rocket != 0 || !canAfford(Content.rocketCost)) return
+        for ((r, c) in Content.rocketCost) amounts[r.ordinal] -= c
+        rocket = 1
+    }
+
+    fun canLaunch() = rocket >= 1 && amount(Res.RocketFuel) >= Content.LAUNCH_FUEL
+
+    fun launchRocket() {
+        if (!canLaunch()) return
+        takeResource(Res.RocketFuel, Content.LAUNCH_FUEL)
+        rocket -= 1
+        rocketLaunched = true
+    }
+
+    fun isExplored(p: Planet) = p.key in explored
+
+    /** Planets show once the rocket is up; the outer ones once the Asteroid Belt is explored. */
+    fun planetVisible(p: Planet): Boolean = rocketLaunched && when {
+        p.id == "SolCenter" -> "kuiperBelt" in explored
+        p.region == Region.Outer -> "asteroidBelt" in explored
+        p.id == "WonderStation" -> "asteroidBelt" in explored
+        else -> true
+    }
+
+    fun canExplore(p: Planet) = planetVisible(p) && !isExplored(p) && amount(Res.RocketFuel) >= p.fuel
+
+    /** solarSystem.js explore(): spend the fuel and record what was found, list by list. */
+    fun explore(id: String) {
+        val p = Content.planet[id] ?: return
+        if (isExplored(p) || amount(Res.RocketFuel) < p.fuel) return
+        takeResource(Res.RocketFuel, p.fuel)
+        buttonsHidden += "explore" + p.id
+        explored += p.key
+        when (p.id) {
+            "Moon" -> resourcesUnlocked += "collapseInnerPlanet"
+            "Venus" -> resourcesUnlocked += "methanePower"
+            "WonderStation" -> tabsUnlocked += "wonderTab"
+            "Jupiter" -> resourcesUnlocked += listOf("collapseOuterPlanet", "fusionPower")
+            "KuiperBelt" -> resourcesUnlocked += "solCenter"
+            "SolCenter" -> resourcesUnlocked += "solCenterTopTab"
+        }
+        for (r in p.resources) resourcesUnlocked += r.id + "Nav"
+    }
+
     fun toggleEnergyLock() { energyLock = !energyLock }
 
     // ------------------------------------------------------------- visibility
@@ -308,6 +454,8 @@ class Game {
         Res.Oil -> oilUnlocked
         Res.Charcoal, Res.Energy -> energyUnlocked
         Res.Science -> researchUnlocked
+        Res.RocketFuel -> spaceUnlocked
+        in Res.explorable -> r.id + "Nav" in resourcesUnlocked
         else -> true
     }
 
@@ -316,7 +464,20 @@ class Game {
         "labT2" -> researched("unlockLabT2")
         "labT3" -> researched("unlockLabT3")
         "labT4" -> researched("unlockLabT4")
-        else -> def.group == Group.Science || def.tier == 1 || machinesUnlocked
+        "methaneStation" -> "methanePower" in resourcesUnlocked
+        "fusionReactor" -> "fusionPower" in resourcesUnlocked
+        "battery" -> "batteries" in resourcesUnlocked
+        "batteryT2" -> "batteriesT2" in resourcesUnlocked
+        "batteryT3" -> "batteriesT3" in resourcesUnlocked
+        "batteryT4" -> "batteriesT4" in resourcesUnlocked
+        "chemicalPlant" -> spaceUnlocked
+        "oxidisation" -> "rocketFuelT2" in resourcesUnlocked
+        "hydrazine" -> "rocketFuelT3" in resourcesUnlocked
+        else -> when {
+            def.group == Group.Science -> true
+            def.produces != null && def.produces in Res.explorable -> resourceVisible(def.produces)
+            else -> def.tier == 1 || machinesUnlocked
+        }
     }
 
     fun techVisible(id: String) = isTechUnlocked(id) && !techMaxed(id)
