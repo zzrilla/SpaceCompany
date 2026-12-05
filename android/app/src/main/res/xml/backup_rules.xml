@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Include the save file in Android's auto backup (Android 11 and lower). -->
+<full-backup-content>
+    <include domain="file" path="save.json" />
+    <include domain="sharedpref" path="settings.xml" />
+</full-backup-content>
