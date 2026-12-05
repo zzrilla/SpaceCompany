@@ -44,7 +44,7 @@ private fun compact(v: Double): String {
         x >= 10 -> 2
         else -> 3
     }
-    return String.format(Locale.US, "%.${digits}f", x) + suffixes[i]
+    return trimZeros(String.format(Locale.US, "%.${digits}f", x)) + suffixes[i]
 }
 
 private fun trimZeros(s: String) = if ('.' in s) s.trimEnd('0').trimEnd('.') else s

@@ -10,7 +10,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -47,8 +46,18 @@ object SaveCodec {
         out["resourcesUnlocked"] = JsonArray(game.resourcesUnlocked.map(::JsonPrimitive))
         out["tabsUnlocked"] = JsonArray(game.tabsUnlocked.map(::JsonPrimitive))
 
+        val stats: MutableMap<String, JsonElement> =
+            (raw["statistics"] as? JsonObject)?.toMutableMap() ?: mutableMapOf("version" to JsonPrimitive(1))
+        val entries: MutableMap<String, JsonElement> = (stats["entries"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
+        entries["timePlayed"] = buildJsonObject {
+            put("v", game.timePlayed)
+            put("va", game.timePlayedAll)
+        }
+        stats["entries"] = JsonObject(entries)
+        out["statistics"] = JsonObject(stats)
+
         val oldTech = (raw["tech"] as? JsonObject)?.get("i") as? JsonObject
-        val techs = oldTech?.toMutableMap() ?: mutableMapOf()
+        val techs: MutableMap<String, JsonElement> = oldTech?.toMutableMap() ?: mutableMapOf()
         for (t in Content.techs) {
             techs[t.id] = buildJsonObject {
                 put("current", game.level(t.id))
@@ -107,6 +116,9 @@ object SaveCodec {
             obj.num(key)?.let { game.batteries[i] = it.toInt() }
         }
         obj.num("labT5")?.let { game.labT5 = it.toInt() }
+        val played = ((obj["statistics"] as? JsonObject)?.get("entries") as? JsonObject)?.get("timePlayed") as? JsonObject
+        played?.num("v")?.let { game.timePlayed = it }
+        played?.num("va")?.let { game.timePlayedAll = it }
         obj.bool("charcoalToggled")?.let { game.charcoalToggled = it }
         obj.bool("globalEnergyLock")?.let { game.energyLock = it }
         obj.bool("researchUnlocked")?.let { game.researchUnlocked = it }
@@ -140,9 +152,6 @@ object SaveCodec {
     private fun JsonObject.bool(key: String): Boolean? = prim(key)?.booleanOrNull
     private fun JsonObject.list(key: String): List<String>? =
         (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
-
-    @Suppress("unused")
-    private fun JsonElement.asArray() = jsonArray
 }
 
 /** The save file on the device. */

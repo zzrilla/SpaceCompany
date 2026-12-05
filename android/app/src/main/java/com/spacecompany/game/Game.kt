@@ -29,6 +29,10 @@ class Game {
     /** Count of a later-stage machine read from the save; it only needs labT5 so far. */
     var labT5 = 0
 
+    /** Seconds played, kept in the web save's statistics (since the last rebirth, and all time). */
+    var timePlayed = 0.0
+    var timePlayedAll = 0.0
+
     var charcoalToggled = true
     var energyLock = false
     var researchUnlocked = false

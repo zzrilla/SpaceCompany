@@ -1,0 +1,156 @@
+name: Android
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths: ["android/**", ".github/workflows/android.yml", "*.js", "data/**", "index.html"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Version to publish as a GitHub Release, e.g. 1.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    env:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      # Replays a bot game recorded from the current web version (scripts/parity.js) on the
+      # Kotlin port; fails if any snapshot differs.
+      - name: Parity with the web version
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1
+          npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node scripts/parity.js > app/src/test/resources/parity.json
+          ./gradlew --no-daemon testDebugUnitTest --tests '*ParityTest*' --rerun
+
+      - name: Work out version
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+        run: |
+          echo "VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+          INPUT_VERSION="${INPUT_VERSION#v}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            VERSION="$INPUT_VERSION"
+          fi
+          if [[ -n "${VERSION:-}" ]]; then
+            [[ "$VERSION" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::Invalid version '$VERSION'"; exit 1; }
+            echo "VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
+            echo "RELEASE_TAG=v$VERSION" >> "$GITHUB_ENV"
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+          else
+            echo "VERSION_NAME=dev-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Skip publishing without the signing key
+        if: env.PUBLISH == 'true' && env.RELEASE_KEYSTORE_BASE64 == ''
+        run: |
+          echo "::warning::Not publishing: add the RELEASE_* secrets to sign releases (see android/README.md)."
+          echo "PUBLISH=false" >> "$GITHUB_ENV"
+
+      # Tolerates copy/paste noise in the secrets: "NAME=" prefixes (as in passwords.txt),
+      # spaces, line breaks and quotes. Then checks the key before the build starts.
+      - name: Decode and check signing keystore
+        if: env.RELEASE_KEYSTORE_BASE64 != ''
+        run: |
+          # pick NAME VALUE: if VALUE is the whole passwords.txt (or has a "NAME=..." line),
+          # use the text after "NAME="; otherwise use VALUE itself.
+          pick() {
+            local line
+            line=$(printf '%s\n' "$2" | tr -d '\r' | grep -m1 -E "^[[:space:]\"']*$1=" || true)
+            if [ -n "$line" ]; then line="${line#*$1=}"; else line="$2"; fi
+            printf '%s' "$line" | tr -d ' \t\r\n"'"'"
+          }
+          STORE_PW=$(pick RELEASE_STORE_PASSWORD "$RELEASE_STORE_PASSWORD")
+          KEY_PW=$(pick RELEASE_KEY_PASSWORD "$RELEASE_KEY_PASSWORD")
+          ALIAS=$(pick RELEASE_KEY_ALIAS "$RELEASE_KEY_ALIAS")
+          echo "::add-mask::$STORE_PW"
+          echo "::add-mask::$KEY_PW"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | sed '/^-----/d; s/^RELEASE_KEYSTORE_BASE64=//' | tr -d ' \t\r\n"' \
+            | base64 --decode > "$RUNNER_TEMP/release.jks" || {
+            echo "::error::RELEASE_KEYSTORE_BASE64 is not valid base64: paste the whole of keystore.base64.txt again."
+            exit 1
+          }
+          SIZE=$(stat -c %s "$RUNNER_TEMP/release.jks")
+          echo "Keystore: $SIZE bytes, sha256 $(sha256sum "$RUNNER_TEMP/release.jks" | cut -c1-16)"
+          echo "Password lengths: store ${#STORE_PW}, key ${#KEY_PW}; alias '${ALIAS}'"
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$STORE_PW" > /dev/null 2>&1 || {
+            echo "::error::Can't open the keystore. Either RELEASE_STORE_PASSWORD is wrong (paste only the text after '=' in passwords.txt) or RELEASE_KEYSTORE_BASE64 was cut off (compare the decoded size, $SIZE bytes, with your .jks file)."
+            exit 1
+          }
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$STORE_PW" -alias "$ALIAS" > /dev/null 2>&1 || {
+            echo "::error::No key called '$ALIAS' in the keystore: set RELEASE_KEY_ALIAS to spacecompany."
+            exit 1
+          }
+          {
+            echo "SIGN_STORE_FILE=$RUNNER_TEMP/release.jks"
+            echo "SIGN_STORE_PASSWORD=$STORE_PW"
+            echo "SIGN_KEY_PASSWORD=$KEY_PW"
+            echo "SIGN_KEY_ALIAS=$ALIAS"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APKs
+        env:
+          RELEASE_STORE_FILE: ${{ env.SIGN_STORE_FILE }}
+          RELEASE_STORE_PASSWORD: ${{ env.SIGN_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ env.SIGN_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ env.SIGN_KEY_ALIAS }}
+        run: >
+          ./gradlew --no-daemon assembleDebug assembleRelease
+          -PversionCode=$VERSION_CODE
+          -PversionName=$VERSION_NAME
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: space-company-apk
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Name release file
+        if: env.PUBLISH == 'true'
+        run: cp app/build/outputs/apk/release/app-release.apk "../space-company-$VERSION_NAME.apk"
+
+      - name: Publish GitHub Release
+        if: env.PUBLISH == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Space Company for Android ${{ env.VERSION_NAME }}
+          generate_release_notes: true
+          files: space-company-${{ env.VERSION_NAME }}.apk
